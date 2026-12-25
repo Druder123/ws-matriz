@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>LED IO4 por WebSocket</title>
+  <title>LED IO4 Remoto</title>
   <style>
     body { font-family: Arial, sans-serif; text-align: center; background: #161616; color: #fff; padding: 30px; }
     .controls { display: flex; gap: 12px; justify-content: center; margin-top: 20px; }
@@ -22,11 +22,12 @@
   <p id="status">Conectando...</p>
 
   <script>
-    const WS_URL = "ws://192.168.1.9:8080/"; // En nube: wss://tu-relay.onrender.com/
+    // Si usaste AUTH_TOKEN: "wss://ws-matriz.onrender.com/?token=mi_token_secreto_123"
+    const WS_URL = "wss://ws-matriz.onrender.com/";
     const statusEl = document.getElementById("status");
     const ws = new WebSocket(WS_URL);
 
-    ws.onopen = () => { statusEl.textContent = "Conectado"; };
+    ws.onopen = () => { statusEl.textContent = "Conectado (WSS)"; };
     ws.onclose = () => { statusEl.textContent = "Desconectado"; };
     ws.onmessage = (e) => {
       const msg = String(e.data);
