@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LED IO4 por WebSocket</title>
+  <style>
+    body { font-family: Arial, sans-serif; text-align: center; background: #161616; color: #fff; padding: 30px; }
+    .controls { display: flex; gap: 12px; justify-content: center; margin-top: 20px; }
+    button { padding: 14px 22px; font-size: 16px; border: none; border-radius: 6px; cursor: pointer; }
+    .on { background: #4CAF50; color: #fff; }
+    .off { background: #d9534f; color: #fff; }
+    #status { margin-top: 18px; color: #bbb; }
+  </style>
+</head>
+<body>
+  <h1>Control LED (GPIO 4)</h1>
+  <div class="controls">
+    <button class="on" onclick="sendCmd('led:on')">Encender</button>
+    <button class="off" onclick="sendCmd('led:off')">Apagar</button>
+  </div>
+  <p id="status">Conectando...</p>
+
+  <script>
+    const WS_URL = "ws://192.168.1.9:8080/"; // En nube: wss://tu-relay.onrender.com/
+    const statusEl = document.getElementById("status");
+    const ws = new WebSocket(WS_URL);
+
+    ws.onopen = () => { statusEl.textContent = "Conectado"; };
+    ws.onclose = () => { statusEl.textContent = "Desconectado"; };
+    ws.onmessage = (e) => {
+      const msg = String(e.data);
+      if (msg.startsWith("state:")) {
+        statusEl.textContent = "Estado: " + msg.replace("state:", "");
+      }
+    };
+
+    function sendCmd(cmd) {
+      if (ws.readyState === WebSocket.OPEN) ws.send(cmd);
+    }
+  </script>
+</body>
+</html>
