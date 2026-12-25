@@ -3,41 +3,79 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>LED IO4 Remoto</title>
+  <title>Control ESP32 Remoto</title>
   <style>
-    body { font-family: Arial, sans-serif; text-align: center; background: #161616; color: #fff; padding: 30px; }
-    .controls { display: flex; gap: 12px; justify-content: center; margin-top: 20px; }
-    button { padding: 14px 22px; font-size: 16px; border: none; border-radius: 6px; cursor: pointer; }
+    body { font-family: Arial, sans-serif; text-align: center; background: #161616; color: #fff; padding: 28px; }
+    .card { max-width: 440px; margin: 0 auto 20px; background: #222; padding: 20px; border-radius: 10px; }
+    .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 12px; }
+    button { padding: 12px 18px; font-size: 15px; border: none; border-radius: 6px; cursor: pointer; }
     .on { background: #4CAF50; color: #fff; }
     .off { background: #d9534f; color: #fff; }
-    #status { margin-top: 18px; color: #bbb; }
+    .alt { background: #3b82f6; color: #fff; }
+    input[type="color"] { width: 64px; height: 42px; border: none; background: transparent; cursor: pointer; }
+    .status { margin-top: 12px; color: #bbb; font-size: 0.92rem; }
   </style>
 </head>
 <body>
-  <h1>Control LED (GPIO 4)</h1>
-  <div class="controls">
-    <button class="on" onclick="sendCmd('led:on')">Encender</button>
-    <button class="off" onclick="sendCmd('led:off')">Apagar</button>
+  <div class="card">
+    <h2>LED ESP32-CAM (GPIO 4)</h2>
+    <div class="row">
+      <button class="on" onclick="sendCmd('led:on')">Encender</button>
+      <button class="off" onclick="sendCmd('led:off')">Apagar</button>
+    </div>
+    <p class="status" id="camStatus">Estado: —</p>
   </div>
-  <p id="status">Conectando...</p>
+
+  <div class="card">
+    <h2>Matriz RGB 16×16 (GPIO 14)</h2>
+    <div class="row">
+      <input type="color" id="colorPicker" value="#ff0055">
+      <button class="alt" onclick="sendFill()">Pintar color</button>
+      <button class="on" onclick="sendCmd('matrix:rainbow')">Arcoíris</button>
+      <button class="off" onclick="sendCmd('matrix:off')">Apagar</button>
+    </div>
+    <div class="row">
+      <label for="brightness">Brillo:</label>
+      <input type="range" id="brightness" min="0" max="120" value="32" onchange="sendBrightness(this.value)">
+      <span id="brightVal">32</span>
+    </div>
+    <p class="status" id="matrixStatus">Matriz: —</p>
+  </div>
+
+  <p class="status" id="wsStatus">Conectando...</p>
 
   <script>
-    // Si usaste AUTH_TOKEN: "wss://ws-matriz.onrender.com/?token=mi_token_secreto_123"
+    // Si usas AUTH_TOKEN: "wss://tu-servicio.onrender.com/?token=TU_TOKEN"
     const WS_URL = "wss://ws-matriz.onrender.com/";
-    const statusEl = document.getElementById("status");
+    const wsStatus = document.getElementById("wsStatus");
+    const camStatus = document.getElementById("camStatus");
+    const matrixStatus = document.getElementById("matrixStatus");
     const ws = new WebSocket(WS_URL);
 
-    ws.onopen = () => { statusEl.textContent = "Conectado (WSS)"; };
-    ws.onclose = () => { statusEl.textContent = "Desconectado"; };
+    ws.onopen = () => { wsStatus.textContent = "WS conectado"; };
+    ws.onclose = () => { wsStatus.textContent = "WS desconectado"; };
+
     ws.onmessage = (e) => {
       const msg = String(e.data);
       if (msg.startsWith("state:")) {
-        statusEl.textContent = "Estado: " + msg.replace("state:", "");
+        camStatus.textContent = "Estado: " + msg.replace("state:", "");
+      } else if (msg.startsWith("matrixState:")) {
+        matrixStatus.textContent = "Matriz: " + msg.replace("matrixState:", "");
       }
     };
 
     function sendCmd(cmd) {
       if (ws.readyState === WebSocket.OPEN) ws.send(cmd);
+    }
+
+    function sendFill() {
+      const hex = document.getElementById("colorPicker").value;
+      sendCmd(`matrix:fill:${hex}`);
+    }
+
+    function sendBrightness(val) {
+      document.getElementById("brightVal").textContent = val;
+      sendCmd(`matrix:brightness:${val}`);
     }
   </script>
 </body>
