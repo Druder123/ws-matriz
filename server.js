@@ -11,7 +11,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   res.writeHead(200, { "Content-Type": "text/plain" });
-  res.end("ESP32 Relay (CAM LED + 16x16 Matrix) running");
+  res.end("ESP32 Relay running");
 });
 
 const wss = new WebSocketServer({ server });
@@ -21,6 +21,7 @@ let matrixSocket = null;
 
 let lastCamCmd = "led:off";
 let lastMatrixCmd = "matrix:off";
+let lastMatrixFrame = Array(256).fill("000000");
 const browsers = new Set();
 
 function isAuthorized(req) {
@@ -34,6 +35,14 @@ function broadcastToBrowsers(payload) {
     if (client.readyState === client.OPEN) {
       client.send(payload);
     }
+  }
+}
+
+function sendMatrixSnapshot(ws) {
+  if (ws.readyState !== ws.OPEN) return;
+  ws.send(`matrix:frame:${lastMatrixFrame.join(",")}`);
+  if (lastMatrixCmd.startsWith("matrix:brightness:")) {
+    ws.send(lastMatrixCmd);
   }
 }
 
@@ -60,7 +69,10 @@ wss.on("connection", (ws, req) => {
   if (url.pathname === "/matrix") {
     matrixSocket = ws;
     console.log("ESP32 Matrix conectado");
-    ws.send(lastMatrixCmd);
+    sendMatrixSnapshot(ws);
+    if (lastMatrixCmd === "matrix:rainbow" || lastMatrixCmd === "matrix:off") {
+      ws.send(lastMatrixCmd);
+    }
 
     ws.on("close", () => {
       if (matrixSocket === ws) matrixSocket = null;
@@ -72,6 +84,7 @@ wss.on("connection", (ws, req) => {
   browsers.add(ws);
   ws.send(`state:${lastCamCmd}`);
   ws.send(`matrixState:${lastMatrixCmd}`);
+  ws.send(`matrixFrame:${lastMatrixFrame.join(",")}`);
   console.log("Navegador conectado");
 
   ws.on("message", (raw) => {
@@ -86,17 +99,55 @@ wss.on("connection", (ws, req) => {
       return;
     }
 
+    const pxMatch = cmd.match(/^matrix:px:(\d+),(\d+),#([0-9a-fA-F]{6})$/);
+    if (pxMatch) {
+      const x = Number(pxMatch[1]);
+      const y = Number(pxMatch[2]);
+      const hex = pxMatch[3].toLowerCase();
+      if (x >= 0 && x < 16 && y >= 0 && y < 16) {
+        lastMatrixFrame[y * 16 + x] = hex;
+        lastMatrixCmd = "matrix:custom";
+        if (matrixSocket && matrixSocket.readyState === matrixSocket.OPEN) {
+          matrixSocket.send(cmd);
+        }
+        broadcastToBrowsers(`matrixPx:${x},${y},#${hex}`);
+      }
+      return;
+    }
+
+    if (cmd.startsWith("matrix:frame:")) {
+      const parts = cmd.slice("matrix:frame:".length).split(",");
+      if (parts.length === 256 && parts.every((p) => /^[0-9a-fA-F]{6}$/.test(p))) {
+        lastMatrixFrame = parts.map((p) => p.toLowerCase());
+        lastMatrixCmd = "matrix:custom";
+        if (matrixSocket && matrixSocket.readyState === matrixSocket.OPEN) {
+          matrixSocket.send(cmd);
+        }
+        broadcastToBrowsers(`matrixFrame:${lastMatrixFrame.join(",")}`);
+      }
+      return;
+    }
+
     if (
       cmd === "matrix:off" ||
       cmd === "matrix:rainbow" ||
       /^matrix:fill:#[0-9a-fA-F]{6}$/.test(cmd) ||
       /^matrix:brightness:\d{1,3}$/.test(cmd)
     ) {
+      if (cmd === "matrix:off") {
+        lastMatrixFrame = Array(256).fill("000000");
+      } else if (cmd.startsWith("matrix:fill:#")) {
+        const hex = cmd.slice("matrix:fill:#".length).toLowerCase();
+        lastMatrixFrame = Array(256).fill(hex);
+      }
       lastMatrixCmd = cmd;
       if (matrixSocket && matrixSocket.readyState === matrixSocket.OPEN) {
         matrixSocket.send(cmd);
       }
       broadcastToBrowsers(`matrixState:${lastMatrixCmd}`);
+      if (cmd === "matrix:off" || cmd.startsWith("matrix:fill:#")) {
+        broadcastToBrowsers(`matrixFrame:${lastMatrixFrame.join(",")}`);
+      }
     }
   });
 

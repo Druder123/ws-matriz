@@ -3,17 +3,31 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Control ESP32 Remoto</title>
+  <title>Editor Matriz 16×16 + LED IO4</title>
   <style>
-    body { font-family: Arial, sans-serif; text-align: center; background: #161616; color: #fff; padding: 28px; }
-    .card { max-width: 440px; margin: 0 auto 20px; background: #222; padding: 20px; border-radius: 10px; }
-    .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 12px; }
-    button { padding: 12px 18px; font-size: 15px; border: none; border-radius: 6px; cursor: pointer; }
-    .on { background: #4CAF50; color: #fff; }
-    .off { background: #d9534f; color: #fff; }
+    body { font-family: Arial, sans-serif; text-align: center; background: #141414; color: #fff; margin: 0; padding: 20px; }
+    .card { max-width: 560px; margin: 0 auto 18px; background: #212121; padding: 16px; border-radius: 10px; }
+    .row { display: flex; gap: 8px; justify-content: center; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+    button { padding: 10px 14px; font-size: 14px; border: none; border-radius: 6px; cursor: pointer; }
+    .on { background: #22c55e; color: #000; font-weight: bold; }
+    .off { background: #ef4444; color: #fff; }
     .alt { background: #3b82f6; color: #fff; }
-    input[type="color"] { width: 64px; height: 42px; border: none; background: transparent; cursor: pointer; }
-    .status { margin-top: 12px; color: #bbb; font-size: 0.92rem; }
+    .tool.active { outline: 2px solid #facc15; }
+    #grid {
+      display: grid;
+      grid-template-columns: repeat(16, 1fr);
+      gap: 2px;
+      width: min(92vw, 448px);
+      aspect-ratio: 1 / 1;
+      margin: 14px auto;
+      background: #0d0d0d;
+      padding: 6px;
+      border-radius: 8px;
+      touch-action: none;
+      user-select: none;
+    }
+    .cell { background: #000000; border-radius: 2px; cursor: crosshair; }
+    .status { color: #bbb; font-size: 0.9rem; margin: 6px 0; }
   </style>
 </head>
 <body>
@@ -23,35 +37,47 @@
       <button class="on" onclick="sendCmd('led:on')">Encender</button>
       <button class="off" onclick="sendCmd('led:off')">Apagar</button>
     </div>
-    <p class="status" id="camStatus">Estado: —</p>
+    <div class="status" id="camStatus">Estado: —</div>
   </div>
 
   <div class="card">
     <h2>Matriz RGB 16×16 (GPIO 14)</h2>
     <div class="row">
       <input type="color" id="colorPicker" value="#ff0055">
-      <button class="alt" onclick="sendFill()">Pintar color</button>
+      <button class="alt tool active" id="btnBrush" onclick="setTool('brush')">Pincel</button>
+      <button class="alt tool" id="btnEraser" onclick="setTool('eraser')">Borrador</button>
+      <button class="alt" onclick="fillAll()">Rellenar</button>
+      <button class="alt" onclick="sendFullFrame()">Sincronizar lienzo</button>
       <button class="on" onclick="sendCmd('matrix:rainbow')">Arcoíris</button>
       <button class="off" onclick="sendCmd('matrix:off')">Apagar</button>
     </div>
     <div class="row">
       <label for="brightness">Brillo:</label>
-      <input type="range" id="brightness" min="0" max="120" value="32" onchange="sendBrightness(this.value)">
+      <input type="range" id="brightness" min="0" max="120" value="32" oninput="onBrightnessInput(this.value)">
       <span id="brightVal">32</span>
     </div>
-    <p class="status" id="matrixStatus">Matriz: —</p>
+    <div id="grid"></div>
+    <div class="status" id="matrixStatus">Matriz: —</div>
   </div>
 
-  <p class="status" id="wsStatus">Conectando...</p>
+  <div class="status" id="wsStatus">Conectando...</div>
 
   <script>
-    // Si usas AUTH_TOKEN: "wss://tu-servicio.onrender.com/?token=TU_TOKEN"
-    const WS_URL = "wss://ws-matriz.onrender.com/";
+    const WS_URL = "wss://ws-matriz.onrender.com/"; // O con ?token=...
+    const SIZE = 16;
+    const pixels = Array(SIZE * SIZE).fill("#000000");
+
+    let tool = "brush";
+    let isDrawing = false;
+    let lastPaintedIdx = -1;
+
+    const gridEl = document.getElementById("grid");
+    const colorPicker = document.getElementById("colorPicker");
     const wsStatus = document.getElementById("wsStatus");
     const camStatus = document.getElementById("camStatus");
     const matrixStatus = document.getElementById("matrixStatus");
-    const ws = new WebSocket(WS_URL);
 
+    const ws = new WebSocket(WS_URL);
     ws.onopen = () => { wsStatus.textContent = "WS conectado"; };
     ws.onclose = () => { wsStatus.textContent = "WS desconectado"; };
 
@@ -61,22 +87,104 @@
         camStatus.textContent = "Estado: " + msg.replace("state:", "");
       } else if (msg.startsWith("matrixState:")) {
         matrixStatus.textContent = "Matriz: " + msg.replace("matrixState:", "");
+      } else if (msg.startsWith("matrixPx:")) {
+        const [xy, hex] = msg.slice(9).split(",#");
+        const [x, y] = xy.split(",").map(Number);
+        setCellVisual(x, y, "#" + hex);
+      } else if (msg.startsWith("matrixFrame:")) {
+        const list = msg.slice(12).split(",");
+        if (list.length === SIZE * SIZE) {
+          list.forEach((hex, i) => {
+            const color = "#" + hex;
+            pixels[i] = color;
+            gridEl.children[i].style.background = color;
+          });
+        }
       }
     };
+
+    function setTool(nextTool) {
+      tool = nextTool;
+      document.getElementById("btnBrush").classList.toggle("active", tool === "brush");
+      document.getElementById("btnEraser").classList.toggle("active", tool === "eraser");
+    }
+
+    function setCellVisual(x, y, color) {
+      const idx = y * SIZE + x;
+      pixels[idx] = color;
+      gridEl.children[idx].style.background = color;
+    }
+
+    function paintAt(x, y) {
+      const idx = y * SIZE + x;
+      if (idx === lastPaintedIdx) return;
+      lastPaintedIdx = idx;
+
+      const color = tool === "eraser" ? "#000000" : colorPicker.value.toLowerCase();
+      setCellVisual(x, y, color);
+
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(`matrix:px:${x},${y},${color}`);
+      }
+    }
+
+    function buildGrid() {
+      for (let y = 0; y < SIZE; y++) {
+        for (let x = 0; x < SIZE; x++) {
+          const cell = document.createElement("div");
+          cell.className = "cell";
+          cell.dataset.x = x;
+          cell.dataset.y = y;
+          gridEl.appendChild(cell);
+        }
+      }
+
+      gridEl.addEventListener("pointerdown", (e) => {
+        const cell = e.target.closest(".cell");
+        if (!cell) return;
+        isDrawing = true;
+        lastPaintedIdx = -1;
+        paintAt(Number(cell.dataset.x), Number(cell.dataset.y));
+      });
+
+      gridEl.addEventListener("pointermove", (e) => {
+        if (!isDrawing) return;
+        const target = document.elementFromPoint(e.clientX, e.clientY);
+        const cell = target && target.closest ? target.closest(".cell") : null;
+        if (!cell) return;
+        paintAt(Number(cell.dataset.x), Number(cell.dataset.y));
+      });
+
+      window.addEventListener("pointerup", () => {
+        isDrawing = false;
+        lastPaintedIdx = -1;
+      });
+    }
 
     function sendCmd(cmd) {
       if (ws.readyState === WebSocket.OPEN) ws.send(cmd);
     }
 
-    function sendFill() {
-      const hex = document.getElementById("colorPicker").value;
-      sendCmd(`matrix:fill:${hex}`);
+    function fillAll() {
+      const color = colorPicker.value.toLowerCase();
+      for (let i = 0; i < pixels.length; i++) {
+        pixels[i] = color;
+        gridEl.children[i].style.background = color;
+      }
+      sendCmd(`matrix:fill:${color}`);
     }
 
-    function sendBrightness(val) {
+    function sendFullFrame() {
+      const compact = pixels.map((c) => c.replace("#", "")).join(",");
+      sendCmd(`matrix:frame:${compact}`);
+    }
+
+    function onBrightnessInput(val) {
       document.getElementById("brightVal").textContent = val;
       sendCmd(`matrix:brightness:${val}`);
     }
+
+    buildGrid();
   </script>
 </body>
 </html>
