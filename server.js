@@ -30,10 +30,10 @@ function isAuthorized(req) {
   return url.searchParams.get("token") === AUTH_TOKEN;
 }
 
-function broadcastToBrowsers(payload) {
+function broadcastToBrowsers(payload, isBinary = false) {
   for (const client of browsers) {
     if (client.readyState === client.OPEN) {
-      client.send(payload);
+      client.send(payload, { binary: isBinary });
     }
   }
 }
@@ -58,6 +58,11 @@ wss.on("connection", (ws, req) => {
     camSocket = ws;
     console.log("ESP32-CAM conectado");
     ws.send(lastCamCmd);
+
+    ws.on("message", (data, isBinary) => {
+      if (!isBinary) return;
+      broadcastToBrowsers(data, true);
+    });
 
     ws.on("close", () => {
       if (camSocket === ws) camSocket = null;
@@ -96,6 +101,15 @@ wss.on("connection", (ws, req) => {
         camSocket.send(cmd);
       }
       broadcastToBrowsers(`state:${lastCamCmd}`);
+      return;
+    }
+
+    if (cmd === "cam:snap") {
+      if (camSocket && camSocket.readyState === camSocket.OPEN) {
+        camSocket.send("cam:snap");
+      } else {
+        ws.send("camError:ESP32-CAM desconectado");
+      }
       return;
     }
 
