@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Editor Matriz 16×16 + LED IO4</title>
+  <title>Editor Matriz 16×16 + CAM</title>
   <style>
     body { font-family: Arial, sans-serif; text-align: center; background: #141414; color: #fff; margin: 0; padding: 20px; }
     .card { max-width: 560px; margin: 0 auto 18px; background: #212121; padding: 16px; border-radius: 10px; }
@@ -12,7 +12,18 @@
     .on { background: #22c55e; color: #000; font-weight: bold; }
     .off { background: #ef4444; color: #fff; }
     .alt { background: #3b82f6; color: #fff; }
+    .snap { background: #f59e0b; color: #000; font-weight: bold; }
     .tool.active { outline: 2px solid #facc15; }
+    #camImg {
+      display: block;
+      width: min(100%, 400px);
+      aspect-ratio: 4 / 3;
+      object-fit: contain;
+      margin: 12px auto 6px;
+      background: #0d0d0d;
+      border-radius: 8px;
+      border: 1px solid #333;
+    }
     #grid {
       display: grid;
       grid-template-columns: repeat(16, 1fr);
@@ -32,11 +43,13 @@
 </head>
 <body>
   <div class="card">
-    <h2>LED ESP32-CAM (GPIO 4)</h2>
+    <h2>ESP32-CAM (Flash GPIO 4 + Foto)</h2>
     <div class="row">
-      <button class="on" onclick="sendCmd('led:on')">Encender</button>
-      <button class="off" onclick="sendCmd('led:off')">Apagar</button>
+      <button class="on" onclick="sendCmd('led:on')">Encender flash</button>
+      <button class="off" onclick="sendCmd('led:off')">Apagar flash</button>
+      <button class="snap" onclick="requestSnap()">Capturar foto</button>
     </div>
+    <img id="camImg" alt="Sin captura aun">
     <div class="status" id="camStatus">Estado: —</div>
   </div>
 
@@ -70,21 +83,36 @@
     let tool = "brush";
     let isDrawing = false;
     let lastPaintedIdx = -1;
+    let lastPhotoUrl = null;
 
     const gridEl = document.getElementById("grid");
     const colorPicker = document.getElementById("colorPicker");
+    const camImg = document.getElementById("camImg");
     const wsStatus = document.getElementById("wsStatus");
     const camStatus = document.getElementById("camStatus");
     const matrixStatus = document.getElementById("matrixStatus");
 
     const ws = new WebSocket(WS_URL);
+    ws.binaryType = "blob";
+
     ws.onopen = () => { wsStatus.textContent = "WS conectado"; };
     ws.onclose = () => { wsStatus.textContent = "WS desconectado"; };
 
     ws.onmessage = (e) => {
+      if (e.data instanceof Blob) {
+        const nextUrl = URL.createObjectURL(e.data);
+        camImg.src = nextUrl;
+        if (lastPhotoUrl) URL.revokeObjectURL(lastPhotoUrl);
+        lastPhotoUrl = nextUrl;
+        camStatus.textContent = `Foto recibida (${Math.round(e.data.size / 1024)} KB)`;
+        return;
+      }
+
       const msg = String(e.data);
       if (msg.startsWith("state:")) {
         camStatus.textContent = "Estado: " + msg.replace("state:", "");
+      } else if (msg.startsWith("camError:")) {
+        camStatus.textContent = msg.replace("camError:", "");
       } else if (msg.startsWith("matrixState:")) {
         matrixStatus.textContent = "Matriz: " + msg.replace("matrixState:", "");
       } else if (msg.startsWith("matrixPx:")) {
@@ -102,6 +130,13 @@
         }
       }
     };
+
+    function requestSnap() {
+      if (ws.readyState === WebSocket.OPEN) {
+        camStatus.textContent = "Solicitando foto...";
+        ws.send("cam:snap");
+      }
+    }
 
     function setTool(nextTool) {
       tool = nextTool;
