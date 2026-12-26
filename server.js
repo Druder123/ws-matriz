@@ -3,6 +3,8 @@ const { WebSocketServer } = require("ws");
 
 const PORT = process.env.PORT || 8080;
 const AUTH_TOKEN = process.env.AUTH_TOKEN || "";
+const SNAP_COOLDOWN_MS = 1500;
+const SNAP_TIMEOUT_MS = 8000;
 
 const server = http.createServer((req, res) => {
   if (req.url && req.url.startsWith("/health")) {
@@ -22,6 +24,12 @@ let matrixSocket = null;
 let lastCamCmd = "led:off";
 let lastMatrixCmd = "matrix:off";
 let lastMatrixFrame = Array(256).fill("000000");
+
+let snapInFlight = false;
+let lastSnapAt = 0;
+let snapTimer = null;
+let lastPhotoBuffer = null;
+
 const browsers = new Set();
 
 function isAuthorized(req) {
@@ -35,6 +43,14 @@ function broadcastToBrowsers(payload, isBinary = false) {
     if (client.readyState === client.OPEN) {
       client.send(payload, { binary: isBinary });
     }
+  }
+}
+
+function clearSnapLock() {
+  snapInFlight = false;
+  if (snapTimer) {
+    clearTimeout(snapTimer);
+    snapTimer = null;
   }
 }
 
@@ -61,11 +77,16 @@ wss.on("connection", (ws, req) => {
 
     ws.on("message", (data, isBinary) => {
       if (!isBinary) return;
-      broadcastToBrowsers(data, true);
+      lastPhotoBuffer = Buffer.from(data);
+      clearSnapLock();
+      broadcastToBrowsers("camBusy:0");
+      broadcastToBrowsers(lastPhotoBuffer, true);
     });
 
     ws.on("close", () => {
       if (camSocket === ws) camSocket = null;
+      clearSnapLock();
+      broadcastToBrowsers("camBusy:0");
       console.log("ESP32-CAM desconectado");
     });
     return;
@@ -90,6 +111,10 @@ wss.on("connection", (ws, req) => {
   ws.send(`state:${lastCamCmd}`);
   ws.send(`matrixState:${lastMatrixCmd}`);
   ws.send(`matrixFrame:${lastMatrixFrame.join(",")}`);
+  ws.send(`camBusy:${snapInFlight ? 1 : 0}`);
+  if (lastPhotoBuffer) {
+    ws.send(lastPhotoBuffer, { binary: true });
+  }
   console.log("Navegador conectado");
 
   ws.on("message", (raw) => {
@@ -105,11 +130,30 @@ wss.on("connection", (ws, req) => {
     }
 
     if (cmd === "cam:snap") {
-      if (camSocket && camSocket.readyState === camSocket.OPEN) {
-        camSocket.send("cam:snap");
-      } else {
+      const now = Date.now();
+      if (!camSocket || camSocket.readyState !== camSocket.OPEN) {
         ws.send("camError:ESP32-CAM desconectado");
+        return;
       }
+      if (snapInFlight) {
+        ws.send("camError:Camara ocupada, espera un momento");
+        return;
+      }
+      if (now - lastSnapAt < SNAP_COOLDOWN_MS) {
+        ws.send("camError:Espera un poco antes de otra captura");
+        return;
+      }
+
+      snapInFlight = true;
+      lastSnapAt = now;
+      camSocket.send("cam:snap");
+      broadcastToBrowsers("camBusy:1");
+
+      snapTimer = setTimeout(() => {
+        clearSnapLock();
+        broadcastToBrowsers("camBusy:0");
+        broadcastToBrowsers("camError:Tiempo agotado esperando la foto");
+      }, SNAP_TIMEOUT_MS);
       return;
     }
 

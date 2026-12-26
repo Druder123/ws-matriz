@@ -109,9 +109,16 @@
       }
 
       const msg = String(e.data);
+      if (msg.startsWith("camBusy:")) {
+        const busy = msg.slice(8) === "1";
+        btnSnap.disabled = busy;
+        if (busy) camStatus.textContent = "Capturando foto...";
+        return;
+      }
       if (msg.startsWith("state:")) {
         camStatus.textContent = "Estado: " + msg.replace("state:", "");
       } else if (msg.startsWith("camError:")) {
+        btnSnap.disabled = false;
         camStatus.textContent = msg.replace("camError:", "");
       } else if (msg.startsWith("matrixState:")) {
         matrixStatus.textContent = "Matriz: " + msg.replace("matrixState:", "");
